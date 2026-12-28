@@ -1,77 +1,131 @@
 import axios from 'axios'
 import { createHash } from 'crypto'
 
-export interface UploadProcessingReq {
+// Official API endpoints. Host resolves multiple IPs automatically, so keep the domain.
+const UPLOAD_BASE_URL = 'https://upload.chaojiying.net/Upload'
+
+export interface AuthReq {
   user: string
-  // 密码可以是明文，或者用参数pass2用户密码的md5值(32位小写)
+  // Plain-text password; converted to pass2 (32-char lowercase md5) before sending.
   pass?: string
-  // 密码的md5值(32位小写)
+  // md5 of the password (32-char lowercase). Used when pass is not provided.
   pass2?: string
+}
+
+export interface UploadProcessingReq extends AuthReq {
   softid: string
   codetype: string
   len_min?: number
+  // Extra instruction text for certain code types, e.g. the 8a/8f directives.
+  str_debug?: string
   userfile?: Buffer
-  // 不包含base64图片字符串前缀，即需要去掉类似 'data:image/png;base64,' 这部分前缀。
+  // Base64 image content without the data URI prefix, e.g. 'data:image/png;base64,'.
   file_base64?: string
 }
 
 /**
- * 推荐处理流程: if (err_no == 0) {识别结果 = pic_str} else {错误代码 = err_no}
+ * Recommended handling: if (err_no == 0) { result = pic_str } else { message = err_str }
  */
 export interface UploadProcessingResp {
-  // 错误码，0 表示成功
+  // Error code, 0 means success.
   err_no: number
-  // 中文描述的返回信息
+  // Human-readable message.
   err_str: string
-  // 图片标识号，或图片id号
+  // Image identifier, used by reportError.
   pic_id: string
-  // 识别出的结果
+  // Recognition result.
   pic_str: string
-  // md5校验值,用来校验此条数据返回是否真实有效
+  // md5 checksum to verify the response is authentic.
   md5: string
+}
+
+export interface ReportErrorReq extends AuthReq {
+  // Image identifier (pic_id) returned by uploadProcessing.
+  id: string
+  softid: string
+}
+
+/** Report an incorrect recognition result. Only valid within 3 minutes after upload. */
+export interface ReportErrorResp {
+  err_no: number
+  err_str: string
+}
+
+export interface GetScoreReq extends AuthReq {}
+
+export interface GetScoreResp {
+  err_no: number
+  err_str: string
+  // Remaining score.
+  tifen: number
+  // Locked score.
+  tifen_lock: number
 }
 
 function md5(v: string): string {
   return createHash('md5').update(v).digest().toString('hex')
 }
 
+// The API accepts either pass or pass2; always send the md5 form.
+function resolvePass2(req: AuthReq): string {
+  if (req.pass) {
+    return md5(req.pass)
+  }
+  return req.pass2 ?? ''
+}
+
+async function post<T>(path: string, data: Record<string, unknown>): Promise<T> {
+  const res = await axios.request({
+    method: 'POST',
+    url: `${UPLOAD_BASE_URL}/${path}`,
+    data,
+  })
+  return res.data
+}
+
 export async function uploadProcessing(
   req: UploadProcessingReq,
 ): Promise<UploadProcessingResp> {
-  let {
+  const {
     user,
-    pass,
-    pass2 = '',
     softid,
     codetype,
     len_min = 0,
+    str_debug,
     userfile,
     file_base64,
   } = req
 
-  // 密码统一md5后传输
-  if (pass) {
-    pass2 = md5(pass)
-  }
+  // Image file bytes take precedence over file_base64 and are base64-encoded for transport.
+  const encodedImage = userfile ? userfile.toString('base64') : file_base64
 
-  // 图片内容base64编码后传输
-  if (userfile) {
-    file_base64 = userfile.toString('base64')
-  }
-
-  const reqBody = {
+  return post<UploadProcessingResp>('Processing.php', {
     user,
-    pass2,
+    pass2: resolvePass2(req),
     softid,
     codetype,
     len_min,
-    file_base64,
-  }
-
-  const res = await axios.request({
-    method: 'POST',
-    url: 'https://upload.chaojiying.net/Upload/Processing.php',
-    data: reqBody,
+    str_debug,
+    file_base64: encodedImage,
   })
-  return res.data
+}
+
+export async function reportError(
+  req: ReportErrorReq,
+): Promise<ReportErrorResp> {
+  const { user, id, softid } = req
+  return post<ReportErrorResp>('ReportError.php', {
+    user,
+    pass2: resolvePass2(req),
+    id,
+    softid,
+  })
+}
+
+export async function getScore(req: GetScoreReq): Promise<GetScoreResp> {
+  const { user } = req
+  return post<GetScoreResp>('GetScore.php', {
+    user,
+    pass2: resolvePass2(req),
+  })
 }
