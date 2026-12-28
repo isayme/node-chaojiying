@@ -1,7 +1,8 @@
 const { describe, it } = require('mocha')
 const { expect } = require('chai')
 const { createHash } = require('crypto')
-const nock = require('nock')
+const nockModule = require('nock')
+const nock = nockModule.default ?? nockModule
 const { uploadProcessing, reportError, getScore } = require('../dist/cjs/')
 
 const pass2 = createHash('md5').update('test').digest('hex')
