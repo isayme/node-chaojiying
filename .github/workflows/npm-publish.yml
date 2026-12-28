@@ -24,6 +24,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install
       - name: Publish Package
-        run: pnpm run test && pnpm publish --no-git-checks --access public
+        run: pnpm run test && npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
